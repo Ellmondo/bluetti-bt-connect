@@ -8,6 +8,12 @@ name: Release
 # PyPI - waiting up to 20 minutes for it, so the library and integration tags
 # can be pushed together. Home Assistant cannot install the integration until
 # that library version exists. The tests then run against that version.
+#
+# Security: the checks and tests install packages from PyPI and run code, so
+# they run in a job with read-only access. Only the last job can write, and
+# it runs no project code: it downloads the release notes and calls `gh`.
+# Every action is pinned to a full commit SHA (the tag is in the comment;
+# Dependabot proposes updates), and checkouts do not keep the token.
 
 on:
   push:
@@ -17,13 +23,15 @@ permissions:
   contents: read
 
 jobs:
-  release:
-    name: GitHub release
+  check:
+    name: Checks and tests
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check version, JSON and release notes
         id: check
@@ -93,7 +101,7 @@ jobs:
           echo "::error::bluetti-bt-connect-lib $LIB is not on PyPI after 20 minutes - check the library's release run, then re-run this job"
           exit 1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -117,11 +125,27 @@ jobs:
           done
           python -m unittest discover -s tests -p "*_test.py"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release_notes.md
+
+  release:
+    name: GitHub release
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ steps.check.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \

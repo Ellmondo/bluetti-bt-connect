@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# local working files - never published
+/private/
+*.patch
+*.zip
+.env
+.env.*
