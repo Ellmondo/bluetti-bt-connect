@@ -18,6 +18,7 @@ from bluetti_bt_connect_lib import (
     BluettiDevice,
     DeviceField,
     FieldName,
+    WriteOutcome,
 )
 from bluetti_bt_connect_lib.enums import CLOUD_CONTROLLED_EMS_MODES, EmsControlMode
 
@@ -245,11 +246,18 @@ class BluettiSwitch(CoordinatorEntity, SwitchEntity):
             # app locks the setting in that state too.
             data = self.coordinator.data or {}
             mode = data.get(FieldName.EMS_CONTROL_MODE.value)
+            if mode is None:
+                raise HomeAssistantError(
+                    "The EMS control mode has not been read yet - try again "
+                    "after the next update."
+                )
             if mode in CLOUD_CONTROLLED_EMS_MODES:
                 raise HomeAssistantError(
                     f"AI control is locked while the battery is under cloud "
                     f"control ({mode.name}). Change it in the BLUETTI app."
                 )
+            # The library also reads 2241 fresh right before writing and
+            # refuses if the cloud has taken over since this reading.
 
         if self._field.name == FieldName.TIME_CONTROL_ENABLED.value:
             # AI mode and the cloud modes run the battery themselves and
@@ -273,6 +281,12 @@ class BluettiSwitch(CoordinatorEntity, SwitchEntity):
 
         if not result.accepted:
             self._logger.warning("Write was not confirmed - %s", result)
+
+        if result.outcome is WriteOutcome.FAILED:
+            # Refused before anything was sent (a value the field does not
+            # allow, a register the library never writes, or 2241 while the
+            # cloud is in charge). Say so instead of failing silently.
+            raise HomeAssistantError(f"{self._field.name} not written: {result.detail}")
 
         # The echo already confirms acceptance; this only lets the register
         # catch up so the read-back shows the new value.

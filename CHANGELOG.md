@@ -2,6 +2,47 @@
 
 Newest first. Each section is also published as the GitHub release for that version. Library changes are in the [library changelog](https://github.com/Ellmondo/bluetti-bt-connect-lib/blob/main/CHANGELOG.md).
 
+## 2.0.17 (2026-12-17)
+
+Requires `bluetti-bt-connect-lib==2.0.16` and Home Assistant 2025.1 or newer.
+
+### Security fixes
+
+From a security review of the integration and its library.
+
+- **Read registers is for administrators only.** It can return anything
+  the battery holds, and any Home Assistant user could call it. Calls from
+  non-admin users are now refused; automations and scripts Home Assistant
+  runs itself still work.
+- **Passwords can no longer be read.** Read registers used to accept any
+  address, including the WiFi password from 12018 and the Bluetooth and
+  settings passwords. Those registers (7, 2200-2203 and 12018-12999) are now
+  refused, here and in the library, and raw reads are logged at debug level
+  instead of info.
+- **Safer AI control.** The AI Control Mode switch refuses to write until
+  the EMS mode has been read, and the library reads register 2241 fresh
+  right before writing it, so a switch to cloud control (VPP, dynamic
+  pricing) since the last update is caught.
+- **Refused writes show an error.** When a control cannot be written - a
+  value the setting does not allow, a register the library never writes, or
+  AI control under cloud control - you now see an error instead of the
+  control silently not changing.
+- **Discovery shows a cleaned-up name.** The name in the discovery card
+  comes from a Bluetooth advertisement, which anything nearby can send; it
+  is now limited to letters, digits, spaces, dashes and underscores.
+
+The library also stops `bluetti-readall` from saving passwords, validates
+every write, and enforces the registers that are never written (power off,
+factory reset, grid protection) in code - see library 2.0.16.
+
+### Release workflow hardening
+
+The tests now run in a job with read-only access, and only a separate job
+that runs no project code can create the release. Every GitHub Action is
+pinned to a full commit SHA, checkouts no longer keep the GitHub token, and
+Dependabot proposes action updates after a 7-day cooldown. A `.gitignore`
+keeps local working files out of the repository.
+
 ## 2.0.16 (2026-11-17)
 
 Requires `bluetti-bt-connect-lib==2.0.15` and Home Assistant 2025.1 or newer.

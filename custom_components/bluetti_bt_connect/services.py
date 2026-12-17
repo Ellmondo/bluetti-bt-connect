@@ -1,9 +1,10 @@
 """The integration's actions.
 
-read_registers: a read-only window onto any register, for exploring
-addresses the device definition does not cover yet - see
-Ellmondo/bluetti-bt-connect-lib#2 for leads. It cannot write: the library's
-`DeviceReader.read_raw` only ever sends Modbus function 3.
+read_registers: a read-only window onto registers the device definition
+does not cover yet - see Ellmondo/bluetti-bt-connect-lib#2 for leads. It
+cannot write: the library's `DeviceReader.read_raw` only ever sends Modbus
+function 3. Administrators only, and the password registers (7, 2200-2203,
+12018-12999) are never read.
 
 set_schedule: replaces the EP2000's time-control schedule (up to six
 charge/discharge/standby periods a day) in one write, the way BLUETTI's app
@@ -18,10 +19,20 @@ import logging
 import voluptuous as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 import homeassistant.helpers.config_validation as cv
 
-from bluetti_bt_connect_lib import FieldName, MAX_RAW_READ_COUNT
+from bluetti_bt_connect_lib import (
+    FieldName,
+    MAX_RAW_READ_COUNT,
+    UnsafeRequest,
+    blocked_read_reason,
+)
 from bluetti_bt_connect_lib.enums import (
     CLOUD_CONTROLLED_EMS_MODES,
     EmsControlMode,
@@ -125,11 +136,38 @@ def _coordinator_for(hass: HomeAssistant, entry_id: str | None):
     )
 
 
+async def _require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Only administrators (and automations Home Assistant runs itself).
+
+    read_registers can return anything the device holds, so it is not for
+    every Home Assistant user. Calls without a user - automations, scripts
+    run by Home Assistant - are allowed, as with Home Assistant's own admin
+    actions.
+    """
+    user_id = call.context.user_id
+    if user_id is None:
+        return
+
+    user = await hass.auth.async_get_user(user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
+
+
 async def _async_read_registers(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    await _require_admin(hass, call)
+
     coordinator = _coordinator_for(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
     address = call.data[ATTR_ADDRESS]
     count = call.data[ATTR_COUNT]
     slave = call.data[ATTR_SLAVE]
+
+    blocked = blocked_read_reason(address, count)
+    if blocked is not None:
+        raise ServiceValidationError(
+            f"Not read: {blocked}. Choose another range."
+        )
 
     if coordinator.reader is None:
         raise ServiceValidationError("This device type has no reader")
@@ -168,7 +206,10 @@ async def _async_read_registers(hass: HomeAssistant, call: ServiceCall) -> Servi
                 f"Devices on this system: {', '.join(str(s) for s in known)}"
             )
 
-    result = await coordinator.reader.read_raw(address, count, slave)
+    try:
+        result = await coordinator.reader.read_raw(address, count, slave)
+    except UnsafeRequest as err:
+        raise ServiceValidationError(f"Not read: {err}") from err
 
     _LOGGER.info(
         "read_registers %d+%d at slave %d: %s",

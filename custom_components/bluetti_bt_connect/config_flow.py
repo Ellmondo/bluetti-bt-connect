@@ -54,7 +54,11 @@ class BluettiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         ).as_dict
         discovery_info.name = recognized.full_name
         self._discovery_info = discovery_info
-        self.context["title_placeholders"] = {"name": discovery_info.name}
+        # The name comes from a Bluetooth advertisement, which anything
+        # nearby can send. Keep only plain characters before showing it.
+        self.context["title_placeholders"] = {
+            "name": re.sub("[^A-Za-z0-9 _-]+", "", discovery_info.name)[:40]
+        }
         return await self.async_step_user()
 
     async def async_step_user(

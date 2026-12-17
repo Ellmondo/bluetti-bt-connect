@@ -12,6 +12,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from bluetti_bt_connect_lib import (
+    WriteOutcome,
     build_device,
     BluettiDevice,
     DeviceField,
@@ -230,6 +231,12 @@ class BluettiNumber(CoordinatorEntity, NumberEntity):
 
         if not result.accepted:
             self._logger.warning("Write was not confirmed - %s", result)
+
+        if result.outcome is WriteOutcome.FAILED:
+            # Refused before anything was sent (a value the field does not
+            # allow, a register the library never writes, or 2241 while the
+            # cloud is in charge). Say so instead of failing silently.
+            raise HomeAssistantError(f"{self._field.name} not written: {result.detail}")
 
         # The echo already confirms acceptance; this only lets the register
         # catch up so the read-back shows the new value.
